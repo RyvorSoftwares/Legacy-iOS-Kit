@@ -13,15 +13,54 @@ permissions:
   contents: read
 
 concurrency:
-  group: lik-${{ github.workflow }}-${{ github.event_name == 'schedule' && 'maintenance' || github.ref }}-${{ github.event.action == 'closed' && github.run_id || 'ci' }}
+  group: hosted-first-${{ github.event_name }}-lik-${{ github.workflow }}-${{ github.event_name == 'schedule' && 'maintenance' || github.ref }}-${{ github.event.action == 'closed' && github.run_id || 'ci' }}
   cancel-in-progress: false
 
 env:
   PYTHONDONTWRITEBYTECODE: '1'
 
 jobs:
-  mac-native:
+  mac-hosted:
     if: (github.event_name != 'schedule' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && (github.event.action != 'closed' || (github.event_name == 'pull_request' && github.event.action == 'closed' && github.event.pull_request.merged == true && github.event.pull_request.base.ref == 'Release' && github.event.pull_request.head.ref == 'Development' && github.event.pull_request.head.repo.full_name == github.repository))
+    runs-on: macos-15
+    continue-on-error: true
+    outputs:
+      verified: ${{ steps.verified.outputs.ok }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          clean: true
+      - name: Prepare isolated workspace
+        run: |
+          export LIK_JOB_DIR="$RUNNER_TEMP/lik-ci-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-mac-native"
+          printf 'LIK_JOB_DIR=%s\n' "$LIK_JOB_DIR" >> "$GITHUB_ENV"
+          python3 scripts/runner_cleanup.py prepare
+      - name: Host contract tests
+        run: python3 -m unittest discover -s tests -v
+      - name: Compile and run native Objective-C tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcrun --sdk macosx clang -fobjc-arc -fblocks -Wall -Wextra -Iinclude \
+            src/LIKCore.m src/LIKNetwork.m src/LIKSecrets.m src/LIKDiscovery.m \
+            tests/native_smoke.m -framework Foundation -framework Security \
+            -o "$LIK_JOB_DIR/native-smoke"
+          "$LIK_JOB_DIR/native-smoke"
+      - name: Remove all job-generated files
+        if: always()
+        run: |
+          export LIK_JOB_DIR="$RUNNER_TEMP/lik-ci-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-mac-native"
+          python3 scripts/runner_cleanup.py finish
+      - name: Mark hosted checks verified
+        id: verified
+        shell: bash
+        run: echo "ok=true" >> "$GITHUB_OUTPUT"
+
+  mac-native:
+    needs: [mac-hosted]
+    if: ${{ !cancelled() && needs.mac-hosted.result != 'skipped' && needs.mac-hosted.outputs.verified != 'true' && ((github.event_name != 'schedule' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && (github.event.action != 'closed' || (github.event_name == 'pull_request' && github.event.action == 'closed' && github.event.pull_request.merged == true && github.event.pull_request.base.ref == 'Release' && github.event.pull_request.head.ref == 'Development' && github.event.pull_request.head.repo.full_name == github.repository))) }}
     runs-on: [self-hosted, macOS]
     timeout-minutes: 20
     steps:
@@ -51,8 +90,66 @@ jobs:
           export LIK_JOB_DIR="$RUNNER_TEMP/lik-ci-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB"
           python3 scripts/runner_cleanup.py finish
 
-  armv7-smoke:
+  armv7-hosted:
     if: (github.event_name != 'schedule' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && (github.event.action != 'closed' || (github.event_name == 'pull_request' && github.event.action == 'closed' && github.event.pull_request.merged == true && github.event.pull_request.base.ref == 'Release' && github.event.pull_request.head.ref == 'Development' && github.event.pull_request.head.repo.full_name == github.repository))
+    runs-on: ubuntu-22.04
+    continue-on-error: true
+    outputs:
+      verified: ${{ steps.verified.outputs.ok }}
+    timeout-minutes: 40
+    steps:
+      - name: Install prerequisites on disposable hosted runner
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential fakeroot rsync curl perl git xz-utils file dpkg-dev libxml2 libtinfo5
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          clean: true
+      - name: Prepare isolated workspace
+        run: |
+          export LIK_JOB_DIR="$RUNNER_TEMP/lik-ci-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-armv7-smoke"
+          printf 'LIK_JOB_DIR=%s\n' "$LIK_JOB_DIR" >> "$GITHUB_ENV"
+          python3 scripts/runner_cleanup.py prepare
+      - name: Host contract tests
+        run: python3 -m unittest discover -s tests -v
+      - name: Install isolated legacy toolchain
+        shell: bash
+        run: bash scripts/setup_linux.sh
+      - name: Build smoke package in temporary source tree
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$LIK_JOB_DIR/source"
+          git archive HEAD | tar -x -C "$LIK_JOB_DIR/source"
+          if [ "$GITHUB_REF" = refs/heads/Release ] && [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            sed -i -E "s/^(Version: .*)$/\1+r${GITHUB_RUN_NUMBER}/" "$LIK_JOB_DIR/source/example/control"
+          fi
+          make -C "$LIK_JOB_DIR/source/example" package FINALPACKAGE=1 THEOS_PACKAGE_FORMAT=deb THEOS_PACKAGE_COMPRESSION=gzip
+      - name: Verify package
+        shell: bash
+        run: python3 scripts/verify_package.py "$LIK_JOB_DIR"/source/example/packages/*.deb --package uk.co.ryvor.legacyioskit.demo --app LIKDemo
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LIKDemo-iphoneos-arm
+          path: ${{ env.LIK_JOB_DIR }}/source/example/packages/*.deb
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
+      - name: Remove all job-generated files
+        if: always()
+        run: |
+          export LIK_JOB_DIR="$RUNNER_TEMP/lik-ci-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-armv7-smoke"
+          python3 scripts/runner_cleanup.py finish
+      - name: Mark hosted checks verified
+        id: verified
+        shell: bash
+        run: echo "ok=true" >> "$GITHUB_OUTPUT"
+
+  armv7-smoke:
+    needs: [armv7-hosted]
+    if: ${{ !cancelled() && needs.armv7-hosted.result != 'skipped' && needs.armv7-hosted.outputs.verified != 'true' && ((github.event_name != 'schedule' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && (github.event.action != 'closed' || (github.event_name == 'pull_request' && github.event.action == 'closed' && github.event.pull_request.merged == true && github.event.pull_request.base.ref == 'Release' && github.event.pull_request.head.ref == 'Development' && github.event.pull_request.head.repo.full_name == github.repository))) }}
     runs-on: [self-hosted, Linux]
     timeout-minutes: 40
     steps:
@@ -113,7 +210,7 @@ jobs:
 
   weekly-actions-cleanup:
     if: github.event_name == 'schedule'
-    runs-on: [self-hosted, Linux]
+    runs-on: ubuntu-22.04
     timeout-minutes: 10
     permissions:
       contents: read
@@ -128,9 +225,34 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/prune_runs.py
 
+  verified-build:
+    needs: [mac-hosted, mac-native, armv7-hosted, armv7-smoke]
+    if: ${{ !cancelled() && ((github.event_name != 'schedule' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && (github.event.action != 'closed' || (github.event_name == 'pull_request' && github.event.action == 'closed' && github.event.pull_request.merged == true && github.event.pull_request.base.ref == 'Release' && github.event.pull_request.head.ref == 'Development' && github.event.pull_request.head.repo.full_name == github.repository))) }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    steps:
+      - name: Require a verified result for each platform
+        env:
+          MAC_HOSTED: ${{ needs.mac-hosted.outputs.verified }}
+          MAC_FALLBACK: ${{ needs.mac-native.result }}
+          ARM_HOSTED: ${{ needs.armv7-hosted.outputs.verified }}
+          ARM_FALLBACK: ${{ needs.armv7-smoke.result }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$MAC_HOSTED" != true && "$MAC_FALLBACK" != success ]]; then
+            echo "::error::Neither macOS build path passed."
+            exit 1
+          fi
+          if [[ "$ARM_HOSTED" != true && "$ARM_FALLBACK" != success ]]; then
+            echo "::error::Neither ARMv7 build path passed."
+            exit 1
+          fi
+          echo "Both platforms verified."
+
   publish-release:
     if: github.event_name == 'pull_request' && github.event.action == 'closed' && github.event.pull_request.merged == true && github.event.pull_request.base.ref == 'Release' && github.event.pull_request.head.ref == 'Development' && github.event.pull_request.head.repo.full_name == github.repository
-    needs: [mac-native, armv7-smoke]
+    needs: [verified-build]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
