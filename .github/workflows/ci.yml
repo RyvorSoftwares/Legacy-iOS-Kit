@@ -16,7 +16,6 @@ concurrency:
 
 env:
   PYTHONDONTWRITEBYTECODE: '1'
-  LIK_JOB_DIR: ${{ runner.temp }}/lik-ci-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
 
 jobs:
   mac-native:
@@ -29,7 +28,10 @@ jobs:
           persist-credentials: false
           clean: true
       - name: Prepare isolated workspace
-        run: python3 scripts/runner_cleanup.py prepare
+        run: |
+          export LIK_JOB_DIR="$RUNNER_TEMP/lik-ci-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB"
+          printf 'LIK_JOB_DIR=%s\n' "$LIK_JOB_DIR" >> "$GITHUB_ENV"
+          python3 scripts/runner_cleanup.py prepare
       - name: Host contract tests
         run: python3 -m unittest discover -s tests -v
       - name: Compile and run native Objective-C tests
@@ -43,7 +45,9 @@ jobs:
           "$LIK_JOB_DIR/native-smoke"
       - name: Remove all job-generated files
         if: always()
-        run: python3 scripts/runner_cleanup.py finish
+        run: |
+          export LIK_JOB_DIR="$RUNNER_TEMP/lik-ci-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB"
+          python3 scripts/runner_cleanup.py finish
 
   armv7-smoke:
     if: github.event_name != 'schedule' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
@@ -55,7 +59,10 @@ jobs:
           persist-credentials: false
           clean: true
       - name: Prepare isolated workspace
-        run: python3 scripts/runner_cleanup.py prepare
+        run: |
+          export LIK_JOB_DIR="$RUNNER_TEMP/lik-ci-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB"
+          printf 'LIK_JOB_DIR=%s\n' "$LIK_JOB_DIR" >> "$GITHUB_ENV"
+          python3 scripts/runner_cleanup.py prepare
       - name: Host contract tests
         run: python3 -m unittest discover -s tests -v
       - name: Install isolated legacy toolchain
@@ -80,7 +87,9 @@ jobs:
           overwrite: true
       - name: Remove all job-generated files
         if: always()
-        run: python3 scripts/runner_cleanup.py finish
+        run: |
+          export LIK_JOB_DIR="$RUNNER_TEMP/lik-ci-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB"
+          python3 scripts/runner_cleanup.py finish
 
   weekly-disk-cleanup:
     if: github.event_name == 'schedule'
