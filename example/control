@@ -1,0 +1,8 @@
+Package: uk.co.ryvor.legacyioskit.demo
+Name: Legacy iOS Kit Demo
+Version: 0.1.0
+Architecture: iphoneos-arm
+Description: Development-only smoke test for Legacy iOS Kit.
+Maintainer: Ryvor Softwares
+Section: Applications
+Depends: firmware (>= 9.0), firmware (<< 11.0)
