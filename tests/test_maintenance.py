@@ -13,7 +13,7 @@ from prune_runs import prune_candidates
 class MaintenanceTests(unittest.TestCase):
     def test_sweep_only_old_owned_paths(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root = pathlib.Path(tmp)
+            root = pathlib.Path(tmp).resolve()
             old = root / "lik-ci-123-1-armv7-smoke"
             new = root / "lik-ci-124-1-mac-native"
             unrelated = root / "other-project"
@@ -29,7 +29,7 @@ class MaintenanceTests(unittest.TestCase):
 
     def test_path_guard_and_symlink(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root = pathlib.Path(tmp)
+            root = pathlib.Path(tmp).resolve()
             outside = root / "other"
             outside.mkdir()
             link = root / "lik-ci-1-1-mac-native"

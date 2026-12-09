@@ -18,8 +18,12 @@ git -C "$LIK_JOB_DIR/sdks" sparse-checkout set iPhoneOS9.3.sdk
 mv "$LIK_JOB_DIR/sdks/iPhoneOS9.3.sdk" "$theos/sdks/"
 rm -rf -- "$LIK_JOB_DIR/sdks"
 bin="$theos/toolchain/linux/iphone/bin"
-# Older toolchains may need libtinfo5 on Ubuntu 24.04; use a runner-admin
-# supplied private compatibility library directory, not a global symlink.
+# Prefer an administrator-provided directory, otherwise provision authentic
+# Jammy libraries only when the isolated compiler cannot start.
+if [ -z "${LIK_COMPAT_LIBDIR:-}" ] && ! "$bin/clang" --version >/dev/null 2>&1; then
+    bash "$(dirname "$0")/setup_compat_linux.sh"
+    LIK_COMPAT_LIBDIR="$LIK_JOB_DIR/compat/lib-path"
+fi
 if [ -n "${LIK_COMPAT_LIBDIR:-}" ]; then
     export LD_LIBRARY_PATH="$LIK_COMPAT_LIBDIR${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
     printf 'LD_LIBRARY_PATH=%s\n' "$LD_LIBRARY_PATH" >> "$GITHUB_ENV"
